@@ -1,0 +1,981 @@
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'features/auth/auth_screen.dart';
+import 'services/api_service.dart';
+import 'features/properties/add_property_screen.dart';
+import 'features/properties/my_properties_screen.dart';
+import 'features/auth/profile_screen.dart';
+
+void main() {
+  runApp(const Makon24App());
+}
+
+class Makon24App extends StatelessWidget {
+  const Makon24App({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      title: 'Makon24',
+      theme: ThemeData(
+        useMaterial3: true,
+        scaffoldBackgroundColor: const Color(0xFFF7F8F6),
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF176B55),
+          primary: const Color(0xFF176B55),
+        ),
+        fontFamily: 'Roboto',
+      ),
+      home: AuthScreen(onLogin: () => const HomeScreen()),
+    );
+  }
+}
+
+class Property {
+  final int id;
+  final String title;
+  final String address;
+  final String price;
+  final String image;
+  final String rooms;
+  final String area;
+  final String type;
+  final String description;
+  final String category;
+
+  const Property({
+    this.id = 0,
+    required this.title,
+    required this.address,
+    required this.price,
+    required this.image,
+    required this.rooms,
+    required this.area,
+    required this.type,
+    this.description = '',
+    this.category = '',
+  });
+
+  factory Property.fromJson(Map<String, dynamic> json) {
+    final priceValue = json['price'] ?? 0;
+    final areaValue = json['area'] ?? 0;
+    final category = (json['category'] ?? '').toString();
+    final propertyType = (json['propertyType'] ?? '').toString();
+
+    return Property(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      title: (json['title'] ?? 'Nomsiz eâ€™lon').toString(),
+      address: [
+        json['city'],
+        json['address'],
+      ].where((v) => v != null && v.toString().isNotEmpty).join(', '),
+      price: priceValue.toString(),
+      image: (json['imageUrl'] ?? '').toString().isEmpty
+          ? 'https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?w=900'
+          : json['imageUrl'].toString(),
+      rooms: '${json['rooms'] ?? 0} xona',
+      area: '$areaValue mÂ²',
+      type: propertyType == 'RENT'
+          ? 'Ijara'
+          : propertyType == 'SALE'
+              ? 'Sotuv'
+              : category == 'APARTMENT'
+                  ? 'Kvartira'
+                  : category,
+      description: (json['description'] ?? '').toString(),
+      category: category,
+    );
+  }
+}
+const properties = [
+  Property(
+    title: 'Zamonaviy oilaviy kvartira',
+    address: 'Toshkent, Yunusobod tumani',
+    price: '850 000 000',
+    image: 'https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?w=900',
+    rooms: '3 xona',
+    area: '120 mÃ‚Â²',
+    type: 'Sotuv',
+  ),
+  Property(
+    title: 'Luxury zamonaviy uy',
+    address: 'Toshkent, Mirzo UlugÃ¢â‚¬Ëœbek',
+    price: '1 450 000 000',
+    image: 'https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?w=900',
+    rooms: '4 xona',
+    area: '180 mÃ‚Â²',
+    type: 'Sotuv',
+  ),
+  Property(
+    title: 'Shinam va yorugÃ¢â‚¬Ëœ kvartira',
+    address: 'Toshkent, Chilonzor',
+    price: '5 000 000',
+    image: 'https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?w=900',
+    rooms: '2 xona',
+    area: '75 mÃ‚Â²',
+    type: 'Ijara',
+  ),
+  Property(
+    title: 'Minimalist zamonaviy uy',
+    address: 'Toshkent, Sergeli tumani',
+    price: '620 000 000',
+    image: 'https://images.unsplash.com/photo-1600566753086-00f18fb6b3ea?w=900',
+    rooms: '3 xona',
+    area: '105 mÃ‚Â²',
+    type: 'Sotuv',
+  ),
+];
+
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  int selectedTab = 0;
+  int selectedCategory = 0;
+  String searchText = '';
+  List<Property> apiProperties = [];
+  Set<int> favoriteIds = {};
+  bool isLoading = true;
+  String? loadError;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProperties();
+    _loadFavorites();
+  }
+
+  Future<void> _loadFavorites() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getStringList('favorite_property_ids') ?? [];
+    if (!mounted) return;
+    setState(() {
+      favoriteIds = saved.map((e) => int.tryParse(e) ?? 0).toSet();
+    });
+  }
+
+  Future<void> _toggleFavorite(int id) async {
+    if (id <= 0) return;
+
+    setState(() {
+      if (favoriteIds.contains(id)) {
+        favoriteIds.remove(id);
+      } else {
+        favoriteIds.add(id);
+      }
+    });
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(
+      'favorite_property_ids',
+      favoriteIds.map((e) => e.toString()).toList(),
+    );
+  }
+  Future<void> _loadProperties() async {
+    try {
+      final data = await ApiService.getProperties();
+      if (!mounted) return;
+      setState(() {
+        apiProperties = data.map(Property.fromJson).toList();
+        isLoading = false;
+        loadError = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        isLoading = false;
+        loadError = e.toString();
+      });
+    }
+  }
+
+  final categories = [
+    'Barchasi',
+    'Sotuv',
+    'Ijara',
+    'Kvartira',
+    'Hovli',
+    'Ofis',
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: SafeArea(
+        child: IndexedStack(
+          index: selectedTab,
+          children: [
+            _buildHome(),
+            _buildSimplePage('Qidiruv', Icons.search),
+            _buildFavoritesPage(),
+            _buildSimplePage('Xarita', Icons.map_outlined),
+            const ProfileScreen(),
+          ],
+        ),
+      ),
+      floatingActionButton: selectedTab == 0
+          ? FloatingActionButton(
+              backgroundColor: const Color(0xFF176B55),
+              foregroundColor: Colors.white,
+              onPressed: () async {
+                final result = await Navigator.push<bool>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const AddPropertyScreen(),
+                  ),
+                );
+                if (result == true) _loadProperties();
+    _loadFavorites();
+  },
+              child: const Icon(Icons.add),
+            )
+          : null,
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: selectedTab,
+        onDestinationSelected: (index) {
+          setState(() => selectedTab = index);
+        },
+        backgroundColor: Colors.white,
+        indicatorColor: const Color(0xFFE4F1EB),
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.home_outlined),
+            selectedIcon: Icon(Icons.home),
+            label: 'Bosh sahifa',
+          ),
+          NavigationDestination(icon: Icon(Icons.search), label: 'Qidiruv'),
+          NavigationDestination(
+            icon: Icon(Icons.favorite_border),
+            label: 'Sevimlilar',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.map_outlined),
+            label: 'Xarita',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.person_outline),
+            label: 'Profil',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHome() {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isWide = constraints.maxWidth > 800;
+        final horizontalPadding = isWide ? 48.0 : 20.0;
+
+        final filteredProperties = apiProperties.where((property) {
+          final matchesSearch =
+              property.title.toLowerCase().contains(searchText.toLowerCase()) ||
+              property.address.toLowerCase().contains(searchText.toLowerCase());
+
+          final category = categories[selectedCategory];
+          final matchesCategory =
+              category == 'Barchasi' ||
+              category == 'Kvartira' ||
+              category == 'Hovli' ||
+              category == 'Ofis' ||
+              property.type == category;
+
+          return matchesSearch && matchesCategory;
+        }).toList();
+
+        return SingleChildScrollView(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1200),
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const SizedBox(height: 20),
+                    _buildHeader(),
+                    const SizedBox(height: 28),
+                    _buildWelcome(),
+                    const SizedBox(height: 22),
+                    _buildSearch(),
+                    const SizedBox(height: 28),
+                    _buildCategories(),
+                    const SizedBox(height: 30),
+                    _buildFeaturedBanner(),
+                    const SizedBox(height: 30),
+                    _buildSectionTitle(
+                      'Tavsiya etilgan uylar',
+                      'Barchasini koÃ¢â‚¬Ëœrish',
+                    ),
+                    const SizedBox(height: 16),
+                    if (isLoading)
+                      const Center(child: Padding(padding: EdgeInsets.all(30), child: CircularProgressIndicator()))
+                    else if (loadError != null)
+                      Center(child: Padding(padding: EdgeInsets.all(20), child: Column(children: [Text('Eâ€™lonlarni yuklashda xatolik: '), TextButton(onPressed: _loadProperties, child: const Text('Qayta urinish'))])))
+                    else if (filteredProperties.isEmpty)
+                      const Center(
+                        child: Padding(
+                          padding: EdgeInsets.all(30),
+                          child: Text('EÃ¢â‚¬â„¢lonlar topilmadi'),
+                        ),
+                      )
+                    else
+                      GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: filteredProperties.length,
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: isWide
+                              ? 3
+                              : constraints.maxWidth > 550
+                              ? 2
+                              : 1,
+                          crossAxisSpacing: 18,
+                          mainAxisSpacing: 18,
+                          mainAxisExtent: 335,
+                        ),
+                        itemBuilder: (context, index) {
+                          final property = filteredProperties[index];
+                          return PropertyCard(
+                            property: property,
+                            isFavorite: favoriteIds.contains(property.id),
+                            onFavoriteTap: () => _toggleFavorite(property.id),
+                          );
+                        },
+                      ),
+                    const SizedBox(height: 30),
+                    _buildFooter(),
+                    const SizedBox(height: 20),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildHeader() {
+    return Row(
+      children: [
+        Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: const Color(0xFF176B55),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: const Icon(
+            Icons.home_work_outlined,
+            color: Colors.white,
+            size: 25,
+          ),
+        ),
+        const SizedBox(width: 10),
+        const Text(
+          'Makon24',
+          style: TextStyle(
+            fontSize: 25,
+            fontWeight: FontWeight.w900,
+            color: Color(0xFF176B55),
+          ),
+        ),
+        const Spacer(),
+        IconButton(
+          onPressed: () {},
+          icon: const Icon(Icons.notifications_none_rounded, size: 27),
+        ),
+        const SizedBox(width: 5),
+        CircleAvatar(
+          radius: 20,
+          backgroundColor: const Color(0xFFE4F1EB),
+          child: const Icon(Icons.person_outline, color: Color(0xFF176B55)),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildWelcome() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: const [
+        Text(
+          'Orzuingizdagi uyni',
+          style: TextStyle(
+            fontSize: 28,
+            fontWeight: FontWeight.w800,
+            color: Color(0xFF202A26),
+          ),
+        ),
+        Text(
+          'biz bilan toping!',
+          style: TextStyle(
+            fontSize: 28,
+            fontWeight: FontWeight.w800,
+            color: Color(0xFF176B55),
+          ),
+        ),
+        SizedBox(height: 8),
+        Text(
+          'Siz uchun eng yaxshi koÃ¢â‚¬Ëœchmas mulk takliflari',
+          style: TextStyle(fontSize: 14, color: Color(0xFF7A8580)),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSearch() {
+    return Container(
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE9EDE9)),
+      ),
+      child: Row(
+        children: [
+          const SizedBox(width: 12),
+          const Icon(Icons.search, color: Color(0xFF176B55), size: 25),
+          const SizedBox(width: 10),
+          Expanded(
+            child: TextField(
+              onChanged: (value) => setState(() => searchText = value),
+              decoration: const InputDecoration(
+                hintText: 'Uy yoki manzilni qidiring...',
+                border: InputBorder.none,
+                hintStyle: TextStyle(fontSize: 14, color: Color(0xFF9AA39E)),
+              ),
+            ),
+          ),
+          Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              color: const Color(0xFF176B55),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: const Icon(Icons.tune, color: Colors.white),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCategories() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Kategoriyalar',
+          style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 14),
+        SizedBox(
+          height: 43,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: categories.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 9),
+            itemBuilder: (context, index) {
+              final selected = selectedCategory == index;
+              return GestureDetector(
+                onTap: () => setState(() => selectedCategory = index),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 19),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: selected ? const Color(0xFF176B55) : Colors.white,
+                    borderRadius: BorderRadius.circular(13),
+                    border: Border.all(
+                      color: selected
+                          ? const Color(0xFF176B55)
+                          : const Color(0xFFE8ECE8),
+                    ),
+                  ),
+                  child: Text(
+                    categories[index],
+                    style: TextStyle(
+                      color: selected ? Colors.white : const Color(0xFF65716B),
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFeaturedBanner() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        color: const Color(0xFF176B55),
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Yangi uyingiz\nsizni kutmoqda!',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 21,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Eng yaxshi takliflarni\nhoziroq kashf eting.',
+                  style: TextStyle(color: Colors.white70, fontSize: 13),
+                ),
+                const SizedBox(height: 15),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 15,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: const Text(
+                    'Kashf etish',
+                    style: TextStyle(
+                      color: Color(0xFF176B55),
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          const Icon(
+            Icons.apartment_rounded,
+            color: Color(0xFFB9D9C9),
+            size: 85,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSectionTitle(String title, String action) {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            title,
+            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+          ),
+        ),
+        Text(
+          action,
+          style: const TextStyle(
+            color: Color(0xFF176B55),
+            fontSize: 12,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFooter() {
+    return const Center(
+      child: Text(
+        'Makon24 Ã‚Â© 2026 Ã‚Â· OÃ¢â‚¬Ëœz uyingizni toping',
+        style: TextStyle(color: Color(0xFF9AA39E), fontSize: 12),
+      ),
+    );
+  }
+
+  Widget _buildFavoritesPage() {
+    final favorites = apiProperties
+        .where((property) => favoriteIds.contains(property.id))
+        .toList();
+
+    if (isLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (favorites.isEmpty) {
+      return const Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.favorite_border, size: 65, color: Color(0xFFB0B8B2)),
+            SizedBox(height: 14),
+            Text(
+              'Sevimlilar hozircha bo‘sh',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            ),
+            SizedBox(height: 6),
+            Text('Yoqtirgan e’lonlaringizni yurakcha orqali saqlang.'),
+          ],
+        ),
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.all(18),
+      children: [
+        const Text(
+          'Sevimli e’lonlar',
+          style: TextStyle(fontSize: 23, fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 18),
+        ...favorites.map(
+          (property) => Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: PropertyCard(
+              property: property,
+              isFavorite: true,
+              onFavoriteTap: () => _toggleFavorite(property.id),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+  Widget _buildSimplePage(String title, IconData icon) {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(icon, size: 55, color: const Color(0xFF176B55)),
+          const SizedBox(height: 14),
+          Text(
+            title,
+            style: const TextStyle(fontSize: 23, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 6),
+          const Text('Ushbu boÃ¢â‚¬Ëœlim tez orada ishga tushadi.'),
+        ],
+      ),
+    );
+  }
+}
+
+class PropertyDetailsScreen extends StatelessWidget {
+  final Property property;
+
+  const PropertyDetailsScreen({super.key, required this.property});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF7F8F6),
+      body: CustomScrollView(
+        slivers: [
+          SliverAppBar(
+            expandedHeight: 280,
+            pinned: true,
+            backgroundColor: const Color(0xFF176B55),
+            foregroundColor: Colors.white,
+            flexibleSpace: FlexibleSpaceBar(
+              background: Image.network(
+                property.image,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => Container(
+                  color: const Color(0xFFE4EAE5),
+                  child: const Icon(Icons.home, size: 70),
+                ),
+              ),
+            ),
+          ),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE4F1EB),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      property.type,
+                      style: const TextStyle(
+                        color: Color(0xFF176B55),
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    property.title,
+                    style: const TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    '${property.price} soâ€˜m',
+                    style: const TextStyle(
+                      fontSize: 25,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFF176B55),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      const Icon(Icons.location_on_outlined,
+                          color: Color(0xFF176B55)),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(property.address)),
+                    ],
+                  ),
+                  const SizedBox(height: 24),
+                  const Text(
+                    'Uy haqida maâ€™lumot',
+                    style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      _detailInfo(Icons.bed_outlined, property.rooms),
+                      const SizedBox(width: 20),
+                      _detailInfo(Icons.square_foot, property.area),
+                    ],
+                  ),
+                  const SizedBox(height: 24),
+                  const Text(
+                    'Tavsif',
+                    style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    property.description.isEmpty
+                        ? 'Ushbu eâ€™lon uchun tavsif kiritilmagan.'
+                        : property.description,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      height: 1.6,
+                      color: Color(0xFF65716B),
+                    ),
+                  ),
+                  const SizedBox(height: 30),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 52,
+                    child: FilledButton.icon(
+                      onPressed: () {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Bogâ€˜lanish funksiyasi keyingi bosqichda qoâ€˜shiladi'),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.phone),
+                      label: const Text('Sotuvchi bilan bogâ€˜lanish'),
+                    ),
+                  ),
+                  const SizedBox(height: 30),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _detailInfo(IconData icon, String value) {
+    return Row(
+      children: [
+        Icon(icon, color: const Color(0xFF176B55)),
+        const SizedBox(width: 7),
+        Text(value, style: const TextStyle(fontWeight: FontWeight.w600)),
+      ],
+    );
+  }
+}
+class PropertyCard extends StatelessWidget {
+  final Property property;
+  final bool isFavorite;
+  final VoidCallback onFavoriteTap;
+
+  const PropertyCard({
+    super.key,
+    required this.property,
+    required this.isFavorite,
+    required this.onFavoriteTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(19),
+      onTap: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => PropertyDetailsScreen(property: property),
+          ),
+        );
+      },
+      child: Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(19),
+        border: Border.all(color: const Color(0xFFEDF0ED)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Stack(
+            children: [
+              ClipRRect(
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(19),
+                ),
+                child: Image.network(
+                  property.image,
+                  height: 185,
+                  width: double.infinity,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => Container(
+                    height: 185,
+                    color: const Color(0xFFE4EAE5),
+                    child: const Center(child: Icon(Icons.home, size: 50)),
+                  ),
+                ),
+              ),
+              Positioned(
+                top: 12,
+                left: 12,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF176B55),
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  child: Text(
+                    property.type,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                top: 10,
+                right: 10,
+                child: Container(
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    shape: BoxShape.circle,
+                  ),
+                  child: IconButton(
+                    onPressed: onFavoriteTap,
+                    icon: Icon(
+                      isFavorite ? Icons.favorite : Icons.favorite_border,
+                      color: isFavorite ? Colors.red : const Color(0xFF176B55),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  property.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 7),
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.location_on_outlined,
+                      size: 15,
+                      color: Color(0xFF176B55),
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        property.address,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: Color(0xFF89928D),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 13),
+                Row(
+                  children: [
+                    _info(Icons.bed_outlined, property.rooms),
+                    const SizedBox(width: 14),
+                    _info(Icons.square_foot, property.area),
+                  ],
+                ),
+                const SizedBox(height: 13),
+                Text(
+                  '${property.price} soÃ¢â‚¬Ëœm',
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF176B55),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+      ),
+    );
+  }
+  Widget _info(IconData icon, String text) {
+    return Row(
+      children: [
+        Icon(icon, size: 16, color: const Color(0xFF89928D)),
+        const SizedBox(width: 4),
+        Text(
+          text,
+          style: const TextStyle(fontSize: 11, color: Color(0xFF65716B)),
+        ),
+      ],
+    );
+  }
+}
